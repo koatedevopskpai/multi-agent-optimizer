@@ -99,7 +99,7 @@ def test_trace_has_parent_child_spans_and_correlation_metadata():
     by_id = {span["span_id"]: span for span in spans}
 
     provider_span = next(span for span in spans if span["name"] == "provider_call:1")
-    assistant_span = next(span for span in spans if span["name"] == "assistant")
+    assistant_span = next(span for span in spans if span["name"] == "propose_recovery_plan")
     tool_span = next(span for span in spans if span["name"] == "tool:get_schedule_facts")
 
     assert provider_span["parent_id"] == assistant_span["span_id"]

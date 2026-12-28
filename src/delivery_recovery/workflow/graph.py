@@ -2,11 +2,11 @@
 
 The graph is deliberately small:
 
-    intake -> compute -> assistant -> validate -> finalize
-                             ^            |
-                             +-- repair --+
-                             |
-                             +--> fallback -> finalize
+    load_recovery_case -> compute_cpm_facts -> propose_recovery_plan -> validate_proposed_plan -> finalize_recovery_plan
+                                    ^                              |
+                                    +---------- repair -----------+
+                                    |
+                                    +--> build_fallback_plan -> finalize_recovery_plan
 
 Human clarification pauses at an ``interrupt`` and resumes through the same
 thread. No approval transaction, external project mutation or persistent
@@ -367,8 +367,8 @@ def build_workflow(
 
     now = clock or time.monotonic
 
-    def intake(state: WorkflowState) -> dict[str, Any]:
-        with tracer.span("intake", "node") as span:
+    def load_recovery_case(state: WorkflowState) -> dict[str, Any]:
+        with tracer.span("load_recovery_case", "node") as span:
             try:
                 draft = DraftRecoveryRequest.model_validate(state.get("draft") or {})
             except ValidationError as exc:
@@ -404,8 +404,8 @@ def build_workflow(
                     }
             return {"draft": draft.model_dump(mode="json")}
 
-    def compute(state: WorkflowState) -> dict[str, Any]:
-        with tracer.span("compute", "node"):
+    def compute_cpm_facts(state: WorkflowState) -> dict[str, Any]:
+        with tracer.span("compute_cpm_facts", "node"):
             draft = DraftRecoveryRequest.model_validate(state["draft"])
             project = draft.to_project_input()
             evaluation = evaluate_recovery(project, draft.disruption)
@@ -414,8 +414,8 @@ def build_workflow(
                 "evaluation": evaluation.model_dump(mode="json"),
             }
 
-    def assistant(state: WorkflowState) -> dict[str, Any]:
-        with tracer.span("assistant", "node"):
+    def propose_recovery_plan(state: WorkflowState) -> dict[str, Any]:
+        with tracer.span("propose_recovery_plan", "node"):
             evaluation = RecoveryEvaluation.model_validate(state["evaluation"])
             messages = list(state.get("messages") or _initial_messages(evaluation))
             steps = int(state.get("steps", 0))
@@ -819,7 +819,7 @@ def build_workflow(
                 provider_model=provider_model,
             )
 
-    def validate(state: WorkflowState) -> dict[str, Any]:
+    def validate_proposed_plan(state: WorkflowState) -> dict[str, Any]:
         evaluation = RecoveryEvaluation.model_validate(state["evaluation"])
         explanation = Explanation.model_validate(state["explanation"])
         errors = validate_explanation(explanation, evaluation)
@@ -862,11 +862,11 @@ def build_workflow(
             "explanation": safe.model_dump(mode="json"),
         }
 
-    def fallback(state: WorkflowState) -> dict[str, Any]:
+    def build_fallback_plan(state: WorkflowState) -> dict[str, Any]:
         evaluation = RecoveryEvaluation.model_validate(state["evaluation"])
         explanation = deterministic_explanation(evaluation)
         reason = state.get("fallback_reason") or "DETERMINISTIC_FALLBACK"
-        with tracer.span("fallback", "fallback", reason=reason):
+        with tracer.span("build_fallback_plan", "fallback", reason=reason):
             pass
         last = state.get("last_call") or {}
         prior = state.get("provider_outcome") or {}
@@ -935,7 +935,7 @@ def build_workflow(
             "provider_outcome": outcome.model_dump(mode="json"),
         }
 
-    def approval(state: WorkflowState) -> dict[str, Any]:
+    def await_human_approval(state: WorkflowState) -> dict[str, Any]:
         evaluation = RecoveryEvaluation.model_validate(state["evaluation"])
         explanation = Explanation.model_validate(state["explanation"])
         candidate = next(
@@ -958,7 +958,7 @@ def build_workflow(
             finish_offset_workdays=candidate.finish_offset_workdays,
             cost_pence=candidate.cost_pence,
         )
-        with tracer.span("approval", "chain", candidate_id=candidate.candidate_id):
+        with tracer.span("await_human_approval", "chain", candidate_id=candidate.candidate_id):
             decision = (
                 decision_resolver(tracer.run_id)
                 if decision_resolver is not None
@@ -992,62 +992,63 @@ def build_workflow(
             "pending_decision": pending.model_dump(mode="json"),
         }
 
-    def finalize(state: WorkflowState) -> dict[str, Any]:
-        with tracer.span("finalize", "node"):
+    def finalize_recovery_plan(state: WorkflowState) -> dict[str, Any]:
+        with tracer.span("finalize_recovery_plan", "node"):
             return {"status": state.get("status", "completed")}
 
     graph = StateGraph(WorkflowState)
-    graph.add_node("intake", intake)
-    graph.add_node("compute", compute)
-    graph.add_node("assistant", assistant)
-    graph.add_node("validate", validate)
-    graph.add_node("fallback", fallback)
-    graph.add_node("approval", approval)
-    graph.add_node("finalize", finalize)
+    graph.add_node("load_recovery_case", load_recovery_case)
+    graph.add_node("compute_cpm_facts", compute_cpm_facts)
+    graph.add_node("propose_recovery_plan", propose_recovery_plan)
+    graph.add_node("validate_proposed_plan", validate_proposed_plan)
+    graph.add_node("build_fallback_plan", build_fallback_plan)
+    graph.add_node("await_human_approval", await_human_approval)
+    graph.add_node("finalize_recovery_plan", finalize_recovery_plan)
 
-    graph.add_edge(START, "intake")
+    graph.add_edge(START, "load_recovery_case")
     graph.add_conditional_edges(
-        "intake",
-        lambda state: "finalize" if state.get("status") == "failed" else "compute",
-        {"finalize": "finalize", "compute": "compute"},
+        "load_recovery_case",
+        lambda state: "finalize_recovery_plan" if state.get("status") == "failed" else "compute_cpm_facts",
+        {"finalize_recovery_plan": "finalize_recovery_plan", "compute_cpm_facts": "compute_cpm_facts"},
     )
-    graph.add_edge("compute", "assistant")
+    graph.add_edge("compute_cpm_facts", "propose_recovery_plan")
     graph.add_conditional_edges(
-        "assistant",
-        lambda state: "validate" if state.get("status") == "assistant_ready" else "fallback",
-        {"validate": "validate", "fallback": "fallback"},
+        "propose_recovery_plan",
+        lambda state: "validate_proposed_plan" if state.get("status") == "assistant_ready" else "build_fallback_plan",
+        {"validate_proposed_plan": "validate_proposed_plan", "build_fallback_plan": "build_fallback_plan"},
     )
-    def after_validate(state: WorkflowState) -> str:
+
+    def route_after_validation(state: WorkflowState) -> str:
         if state.get("status") == "completed":
             explanation = state.get("explanation") or {}
             if require_approval and explanation.get("recommended_candidate_id"):
-                return "approval"
-            return "finalize"
+                return "await_human_approval"
+            return "finalize_recovery_plan"
         if state.get("status") == "repair":
-            return "assistant"
-        return "fallback"
+            return "propose_recovery_plan"
+        return "build_fallback_plan"
 
-    def after_fallback(state: WorkflowState) -> str:
+    def route_after_fallback_plan(state: WorkflowState) -> str:
         explanation = state.get("explanation") or {}
         if require_approval and explanation.get("recommended_candidate_id"):
-            return "approval"
-        return "finalize"
+            return "await_human_approval"
+        return "finalize_recovery_plan"
 
     graph.add_conditional_edges(
-        "validate",
-        after_validate,
+        "validate_proposed_plan",
+        route_after_validation,
         {
-            "approval": "approval",
-            "finalize": "finalize",
-            "assistant": "assistant",
-            "fallback": "fallback",
+            "await_human_approval": "await_human_approval",
+            "finalize_recovery_plan": "finalize_recovery_plan",
+            "propose_recovery_plan": "propose_recovery_plan",
+            "build_fallback_plan": "build_fallback_plan",
         },
     )
     graph.add_conditional_edges(
-        "fallback",
-        after_fallback,
-        {"approval": "approval", "finalize": "finalize"},
+        "build_fallback_plan",
+        route_after_fallback_plan,
+        {"await_human_approval": "await_human_approval", "finalize_recovery_plan": "finalize_recovery_plan"},
     )
-    graph.add_edge("approval", "finalize")
-    graph.add_edge("finalize", END)
+    graph.add_edge("await_human_approval", "finalize_recovery_plan")
+    graph.add_edge("finalize_recovery_plan", END)
     return graph
