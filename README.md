@@ -73,6 +73,10 @@ npm --prefix web run build
 - Historical native ARM64 AWS restore/switch/restart verification and terminal rollback.
 - Project billable AWS resources removed on **5 November 2026**. Cloud images are historical; no always-on AWS service is claimed.
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for the OWASP LLM Top 10 (2025) mapping, secure-by-design controls and residual gaps.
+
 ## Limits and roadmap
 
 No scale-out, HA, host/volume-loss recovery, enterprise federation or production deployment claim. PostgreSQL is the next test-environment stage. Frozen holdout evaluation, production load profile and AWS recreation rehearsal remain uncompleted. Historical container findings were recorded; any new deployment needs a current scan/disposition.
