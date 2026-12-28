@@ -229,7 +229,7 @@ def test_schema_invalid_output_repairs_once_then_falls_back():
     assert len(provider.calls) == 2
     assert result.evaluation is not None
     assert result.evaluation.disrupted.finish_offset_workdays == 17
-    assert any(span["name"] == "fallback" for span in result.trace["spans"])
+    assert any(span["name"] == "build_fallback_plan" for span in result.trace["spans"])
 
 
 def test_semantic_invalid_facts_repair_then_fall_back():

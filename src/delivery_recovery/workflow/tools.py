@@ -52,17 +52,17 @@ class ToolSpec:
 TOOL_SPECS: dict[str, ToolSpec] = {
     "get_schedule_facts": ToolSpec(
         name="get_schedule_facts",
-        description="Return verified baseline or disrupted CPM facts.",
+        description="Return verified baseline or disrupted CPM schedule facts. Read-only. Use before comparing candidates or explaining a constraint.",
         arguments_model=ScheduleFactsArgs,
     ),
     "compare_candidates": ToolSpec(
         name="compare_candidates",
-        description="Return verified facts for explicitly requested candidate IDs.",
+        description="Return verified facts for explicitly requested recovery candidate IDs. Read-only. Use only when candidate IDs are known.",
         arguments_model=CompareCandidatesArgs,
     ),
     "explain_constraint": ToolSpec(
         name="explain_constraint",
-        description="Explain why a specific candidate is feasible or rejected.",
+        description="Explain why a specific recovery candidate is feasible or rejected. Read-only. Use when a candidate's feasibility or rejection must be explained; returns rejection codes, finish offset and cost.",
         arguments_model=ExplainConstraintArgs,
     ),
 }

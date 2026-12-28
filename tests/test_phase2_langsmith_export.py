@@ -37,7 +37,7 @@ def _trace() -> dict:
             "fake_provider": True,
         },
     )
-    with tracer.span("assistant", "node"):
+    with tracer.span("propose_recovery_plan", "node"):
         with tracer.span("provider_call:1", "provider", api_key="secret", tokens=12):
             pass
     return tracer.export()
@@ -209,7 +209,7 @@ def test_workflow_wires_export_interface_only_when_configured():
     assert result.status == "completed"
     assert result.trace_export is not None
     assert result.trace_export["exported"] is True
-    assert any(item["name"] == "assistant" for item in sink.started)
+    assert any(item["name"] == "propose_recovery_plan" for item in sink.started)
 
 
 def test_workflow_default_export_is_absent_and_offline():
